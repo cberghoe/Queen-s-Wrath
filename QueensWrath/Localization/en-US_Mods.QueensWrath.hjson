@@ -80,6 +80,8 @@ Projectiles: {
 	SiegeBastionBeacon.DisplayName: Siege Bastion Beacon
 	PawnLance.DisplayName: Pawn Lance
 	KingThrownPawn.DisplayName: King Thrown Pawn
+	QueenBishop.DisplayName: Queen Bishop
+	QueenRook.DisplayName: Queen Rook
 }
 
 Buffs: {

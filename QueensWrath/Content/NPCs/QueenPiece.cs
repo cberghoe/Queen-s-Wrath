@@ -10,6 +10,7 @@ using Terraria.GameContent.ItemDropRules;
 using Terraria.ID;
 using Terraria.ModLoader;
 using QueensWrath.Content.Items;
+using QueensWrath.Content.Projectiles;
 
 namespace QueensWrath.Content.NPCs
 {
@@ -58,7 +59,7 @@ namespace QueensWrath.Content.NPCs
         private Vector2 knightCornerPos;
         private Vector2 knightEndPos;
 
-       // Queen asterisk attack state
+        // Queen asterisk attack state
         private const int AsteriskTrailLength = 16;
 
         private struct AsteriskPiece
@@ -395,6 +396,69 @@ namespace QueensWrath.Content.NPCs
         // Bishop attack
         public virtual void ExecuteBishopAttack(Player target)
         {
+            
+            if (AttackTimer == 15) {
+
+                int projectileType = ModContent.ProjectileType<QueenBishop>();
+                float distance = 1200f;
+                float speed = 25f;
+                float knockback = 10f;
+
+                // bottom right
+                Vector2 position = new Vector2(target.Center.X + distance, target.Center.Y + distance);
+				Vector2 heading = new Vector2((-1 * speed), (-1 * speed));
+				Projectile.NewProjectile(
+                    NPC.GetSource_FromAI(), 
+                    position, 
+                    heading, 
+                    projectileType, 
+                    (int)(NPC.damage * 0.5f), 
+                    knockback,
+                    Main.myPlayer
+                );
+
+                // bottom left
+                position = new Vector2(target.Center.X - distance, target.Center.Y + distance);
+				heading = new Vector2(speed, (-1 * speed));
+				Projectile.NewProjectile(
+                    NPC.GetSource_FromAI(), 
+                    position, 
+                    heading, 
+                    projectileType, 
+                    (int)(NPC.damage * 0.5f), 
+                    knockback,
+                    Main.myPlayer
+                );
+
+                // top right
+                position = new Vector2(target.Center.X + distance, target.Center.Y - distance);
+				heading = new Vector2((-1 * speed), speed);
+				Projectile.NewProjectile(
+                    NPC.GetSource_FromAI(), 
+                    position, 
+                    heading, 
+                    projectileType, 
+                    (int)(NPC.damage * 0.5f), 
+                    knockback,
+                    Main.myPlayer
+                );
+
+                // top left
+                position = new Vector2(target.Center.X - distance, target.Center.Y - distance);
+				heading = new Vector2(speed, speed);
+				Projectile.NewProjectile(
+                    NPC.GetSource_FromAI(), 
+                    position, 
+                    heading, 
+                    projectileType, 
+                    (int)(NPC.damage * 0.5f), 
+                    knockback,
+                    Main.myPlayer
+                );
+
+            }
+        
+
             if (AttackTimer >= 150)
                 EndPieceAttack();
         }
@@ -632,6 +696,170 @@ namespace QueensWrath.Content.NPCs
         // Rook attack
         public virtual void ExecuteRookAttack(Player target)
         {
+
+            if (AttackTimer == 15) {
+
+                int projectileType = ModContent.ProjectileType<QueenRook>();
+
+                Random rnd = new Random();
+                int whichSide = rnd.Next(8); // number from 0 - 7
+                int numberOfRooks = 8;
+
+                float distance = 1200f;
+                float speed = 20f;
+                float knockback = 10f;
+
+                Vector2 position;
+                Vector2 heading;
+
+                switch(whichSide) 
+                {
+                    case 0: // bottom; right to left
+                        heading = new Vector2((-1 * speed), 0f);
+
+                        for (int i = 0; i < numberOfRooks; i++) {
+                            position = new Vector2(target.Center.X + distance, target.Center.Y + (i * 150f));
+                            Projectile.NewProjectile(
+                                NPC.GetSource_FromAI(), 
+                                position, 
+                                heading, 
+                                projectileType, 
+                                (int)(NPC.damage * 0.5f), 
+                                knockback, 
+                                Main.myPlayer
+                            );
+                        }
+
+                        break;
+                    
+                    case 1: // bottom; left to right
+                        heading = new Vector2(speed, 0f);
+
+                        for (int i = 0; i < numberOfRooks; i++) {
+                            position = new Vector2(target.Center.X - distance, target.Center.Y + (i * 150f));
+                            Projectile.NewProjectile(
+                                NPC.GetSource_FromAI(), 
+                                position, 
+                                heading, 
+                                projectileType, 
+                                (int)(NPC.damage * 0.5f), 
+                                knockback, 
+                                Main.myPlayer
+                            );
+                        }
+
+                        break;
+
+                    case 2: // top; right to left
+                        heading = new Vector2((-1 * speed), 0f);
+
+                        for (int i = 0; i < numberOfRooks; i++) {
+                            position = new Vector2(target.Center.X + distance, target.Center.Y - (i * 150f));
+                            Projectile.NewProjectile(
+                                NPC.GetSource_FromAI(), 
+                                position, 
+                                heading, 
+                                projectileType, 
+                                (int)(NPC.damage * 0.5f), 
+                                knockback, 
+                                Main.myPlayer
+                            );
+                        }
+
+                        break;
+
+                    case 3: // top; left to right
+                        heading = new Vector2(speed, 0f);
+
+                        for (int i = 0; i < numberOfRooks; i++) {
+                            position = new Vector2(target.Center.X - distance, target.Center.Y - (i * 150f));
+                            Projectile.NewProjectile(
+                                NPC.GetSource_FromAI(), 
+                                position, 
+                                heading, 
+                                projectileType, 
+                                (int)(NPC.damage * 0.5f), 
+                                knockback, 
+                                Main.myPlayer
+                            );
+                        }
+
+                        break;
+
+                    case 4: // right; top to bottom
+                        heading = new Vector2(0f, speed);
+
+                        for (int i = 0; i < numberOfRooks; i++) {
+                            position = new Vector2(target.Center.X + (i * 150f), target.Center.Y - distance);
+                            Projectile.NewProjectile(
+                                NPC.GetSource_FromAI(), 
+                                position, 
+                                heading, 
+                                projectileType, 
+                                (int)(NPC.damage * 0.5f), 
+                                knockback, 
+                                Main.myPlayer
+                            );
+                        }
+
+                        break;
+
+                    case 5: // right; bottom to top
+                        heading = new Vector2(0f, (-1 * speed));
+
+                        for (int i = 0; i < numberOfRooks; i++) {
+                            position = new Vector2(target.Center.X + (i * 150f), target.Center.Y + distance);
+                            Projectile.NewProjectile(
+                                NPC.GetSource_FromAI(), 
+                                position, 
+                                heading, 
+                                projectileType, 
+                                (int)(NPC.damage * 0.5f), 
+                                knockback, 
+                                Main.myPlayer
+                            );
+                        }
+
+                        break;
+
+                    case 6: // left; top to bottom
+                        heading = new Vector2(0f, speed);
+
+                        for (int i = 0; i < numberOfRooks; i++) {
+                            position = new Vector2(target.Center.X - (i * 150f), target.Center.Y - distance);
+                            Projectile.NewProjectile(
+                                NPC.GetSource_FromAI(), 
+                                position, 
+                                heading, 
+                                projectileType, 
+                                (int)(NPC.damage * 0.5f), 
+                                knockback, 
+                                Main.myPlayer
+                            );
+                        }
+                        
+                        break;
+
+                    case 7: // left; bottom to top
+                        heading = new Vector2(0f, (-1 * speed));
+
+                        for (int i = 0; i < numberOfRooks; i++) {
+                            position = new Vector2(target.Center.X - (i * 150f), target.Center.Y + distance);
+                            Projectile.NewProjectile(
+                                NPC.GetSource_FromAI(), 
+                                position, 
+                                heading, 
+                                projectileType, 
+                                (int)(NPC.damage * 0.5f), 
+                                knockback, 
+                                Main.myPlayer
+                            );
+                        }
+
+                        break;
+                }
+            }
+
             if (AttackTimer >= 150)
                 EndPieceAttack();
         }
