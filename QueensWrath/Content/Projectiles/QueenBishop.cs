@@ -5,6 +5,7 @@ using Terraria.Audio;
 using Terraria.GameContent;
 using Terraria.ID;
 using Terraria.ModLoader;
+using QueensWrath.Content.Effects;
 
 namespace QueensWrath.Content.Projectiles
 {
@@ -46,6 +47,7 @@ namespace QueensWrath.Content.Projectiles
 					1.3f
 				);
 				d.noGravity = true;
+				QueenParticleSystem.SpawnSpark(Projectile.Center + Main.rand.NextVector2Circular(12f, 12f), -Projectile.velocity * 0.14f, new Color(220, 140, 255), 0.95f, 14);
 			}
 		}
 
