@@ -30,13 +30,16 @@ namespace QueensWrath.Content.NPCs
         private const float HaloPieceHeight = 44f;
         private const float ElevatedPieceHeight = 115f;
 
-        // Attack timings
-        public const int AttackCooldownTicks = 240;
-        public const int SpinDurationTicks = 90;
-        public const int AscendDurationTicks = 50;
-        public const int DefaultAttackDurationTicks = 180;
-        public const int QueenAttackDurationTicks = 520;
-        public const int ReturnDurationTicks = 35;
+        // Timings
+        public const int AttackCooldownP1Ticks = 70;
+        public const int AttackCooldownP2Ticks = 38;
+        public const int SpinDurationP1Ticks = 58;
+        public const int SpinDurationP2Ticks = 36;
+        public const int AscendDurationP1Ticks = 35;
+        public const int AscendDurationP2Ticks = 24;
+        public const int DefaultAttackDurationTicks = 360;
+        public const int QueenAttackDurationTicks = 560;
+        public const int ReturnDurationTicks = 22;
 
         private static readonly ChessPieceType[] HaloPieceSlots =
         {
@@ -55,9 +58,20 @@ namespace QueensWrath.Content.NPCs
 
         private int knightStep;
         private int knightStepTimer;
-        private Vector2 knightAnchorPos;
+        private int knightDashCount;
         private Vector2 knightCornerPos;
         private Vector2 knightEndPos;
+
+        // Bishop attack state
+        private int bishopTelegraphDuration;
+        private Vector2 bishopAimPos;
+        private bool bishopSecondWaveFired;
+
+        // Rook attack state
+        private int rookSide;
+        private Vector2 rookAnchorPos;
+        private bool rookSecondWaveStarted;
+        private int rookSecondWaveTimer;
 
         // Queen asterisk attack state
         private const int AsteriskTrailLength = 16;
@@ -77,7 +91,6 @@ namespace QueensWrath.Content.NPCs
         private Vector2 queenAttackCenter;
         private int queenBeamHitCooldown;
 
-
         // Textures
         private static Asset<Texture2D> texBishop;
         private static Asset<Texture2D> texKnight;
@@ -85,12 +98,14 @@ namespace QueensWrath.Content.NPCs
         private static Asset<Texture2D> texQueen;
         private static Asset<Texture2D> glowTexture;
 
-        // Timers
+        // Timers & phase state
         private float animTimer;
         private float haloOrbitTimer;
         private float spinAngleOffset;
         private float lastTickAngle;
-        private int attackCooldownTimer = AttackCooldownTicks;
+        private int attackCooldownTimer = 45;
+        private bool isPhase2;
+        private int comboRemaining;
 
         // Network sync
         public QueenAttackState CurrentState
@@ -115,17 +130,19 @@ namespace QueensWrath.Content.NPCs
 
         public int AttackTimer { get; private set; }
 
+        private int CurrentSpinDuration => isPhase2 ? SpinDurationP2Ticks : SpinDurationP1Ticks;
+        private int CurrentAscendDuration => isPhase2 ? AscendDurationP2Ticks : AscendDurationP1Ticks;
+
         // Asset loading
         public override void Load()
         {
             texBishop = ModContent.Request<Texture2D>("QueensWrath/Content/Projectiles/BishopPiece");
             texKnight = ModContent.Request<Texture2D>("QueensWrath/Content/Projectiles/Minions/White_knight");
             texRook = ModContent.Request<Texture2D>("QueensWrath/Content/Projectiles/RookProjectile");
-            texQueen = ModContent.Request<Texture2D>("QueensWrath/Content/NPCs/QueenPiece");
+            texQueen = ModContent.Request<Texture2D>("QueensWrath/Content/Projectiles/QueenChessPiece");
             glowTexture = TextureAssets.Extra[ExtrasID.SharpTears];
         }
 
-        // Asset unloading
         public override void Unload()
         {
             texBishop = null;
@@ -141,11 +158,11 @@ namespace QueensWrath.Content.NPCs
             NPCID.Sets.BossBestiaryPriority.Add(Type);
             NPCID.Sets.SpecificDebuffImmunity[Type][BuffID.Poisoned] = true;
             NPCID.Sets.SpecificDebuffImmunity[Type][BuffID.Confused] = true;
-            NPCID.Sets.TrailCacheLength[Type] = 6;
+            NPCID.Sets.TrailCacheLength[Type] = 8;
             NPCID.Sets.TrailingMode[Type] = 0;
         }
 
-        // NPC defaults
+        // NPC defaults (Post-Moon Lord tier)
         public override void SetDefaults()
         {
             NPC.width = 110;
@@ -175,7 +192,7 @@ namespace QueensWrath.Content.NPCs
         // AI update
         public override void AI()
         {
-            animTimer += 0.035f;
+            animTimer += isPhase2 ? 0.048f : 0.035f;
 
             // Target tracking
             if (NPC.target < 0 || NPC.target >= Main.maxPlayers || Main.player[NPC.target].dead || !Main.player[NPC.target].active)
@@ -184,36 +201,58 @@ namespace QueensWrath.Content.NPCs
             Player target = Main.player[NPC.target];
             if (target.dead || !target.active)
             {
-                NPC.velocity.Y -= 0.35f;
+                NPC.velocity.Y -= 0.4f;
                 NPC.EncourageDespawn(10);
                 return;
             }
 
-            // Movement logic
+            // Phase 2 transition at 50% HP
+            if (!isPhase2 && NPC.life <= NPC.lifeMax * 0.5f)
+            {
+                TriggerPhase2();
+            }
+
+            // Increased defense while selecting/ascending piece
+            NPC.defense = (CurrentState == QueenAttackState.SpinningWheel || CurrentState == QueenAttackState.PieceAscending)
+                ? 90
+                : (isPhase2 ? 60 : 50);
+
             UpdateMovement(target);
-
-            // Halo physics
             UpdateHaloOrbit();
-
-            // Attack machine
             UpdateAttackStateMachine(target);
 
-            // Ambient dust
-            if (!Main.dedServ && Main.rand.NextBool(4))
+            // Ambient chess dust
+            if (!Main.dedServ && Main.rand.NextBool(isPhase2 ? 2 : 4))
             {
                 Vector2 dustPos = NPC.position + new Vector2(Main.rand.NextFloat(NPC.width), Main.rand.NextFloat(NPC.height));
-                Dust d = Dust.NewDustPerfect(dustPos, DustID.Smoke, new Vector2(0f, -0.6f), 120, Color.White, 0.85f);
-                d.noGravity = true;
+                int dustType = isPhase2 ? DustID.Enchanted_Pink : DustID.Smoke;
+                Dust.NewDustPerfect(dustPos, dustType, new Vector2(0f, -0.8f), 120, Color.White, 0.9f).noGravity = true;
             }
         }
 
-        // Movement update
+        // Phase 2 transition
+        private void TriggerPhase2()
+        {
+            isPhase2 = true;
+            NPC.netUpdate = true;
+
+            if (!Main.dedServ)
+            {
+                SoundEngine.PlaySound(SoundID.Roar with { Volume = 1.0f, Pitch = 0.1f }, NPC.Center);
+                SoundEngine.PlaySound(SoundID.Item29 with { Volume = 1.0f, Pitch = -0.2f }, NPC.Center);
+
+                for (int i = 0; i < 45; i++)
+                {
+                    Vector2 vel = Main.rand.NextVector2Circular(10f, 10f);
+                    Dust.NewDustPerfect(NPC.Center, DustID.Enchanted_Pink, vel, 100, Color.White, 1.7f).noGravity = true;
+                }
+            }
+        }
+
+        // Empress of Light inspired flight AI
         private void UpdateMovement(Player target)
         {
-            bool isKnightDashing = CurrentState == QueenAttackState.PieceAttacking &&
-                                   SelectedPiece == ChessPieceType.Knight;
-
-            if (isKnightDashing)
+            if (CurrentState == QueenAttackState.PieceAttacking && SelectedPiece == ChessPieceType.Knight)
             {
                 NPC.spriteDirection = NPC.velocity.X != 0f
                     ? Math.Sign(NPC.velocity.X)
@@ -222,24 +261,50 @@ namespace QueensWrath.Content.NPCs
                 return;
             }
 
-            float hoverOffsetY = CurrentState switch
-            {
-                QueenAttackState.SpinningWheel => -200f,
-                QueenAttackState.PieceAscending => -220f,
-                _ => -240f
-            };
+            Vector2 targetPos;
+            float maxSpeed;
+            float lerpFactor;
 
-            Vector2 targetPos = target.Center + new Vector2(0f, hoverOffsetY);
+            if (CurrentState == QueenAttackState.Idle || CurrentState == QueenAttackState.PieceReturning)
+            {
+                // Sweeping figure-8 arcs across both sides of the predicted player position
+                Vector2 predictedCenter = target.Center + target.velocity * 12f;
+                float swoopX = MathF.Sin(animTimer * 0.85f) * 380f;
+                float swoopY = -200f + MathF.Sin(animTimer * 1.7f) * 85f;
+                targetPos = predictedCenter + new Vector2(swoopX, swoopY);
+
+                float dist = Vector2.Distance(NPC.Center, targetPos);
+                bool farAway = dist > 550f;
+                maxSpeed = farAway ? (isPhase2 ? 26f : 22f) : (isPhase2 ? 17f : 13.5f);
+                lerpFactor = farAway ? 0.14f : 0.085f;
+            }
+            else
+            {
+                // Graceful diagonal vantage hover while spinning wheel or executing non-dash attacks
+                float sideX = (NPC.Center.X >= target.Center.X) ? 320f : -320f;
+                float waveY = MathF.Sin(animTimer * 1.6f) * 28f;
+                targetPos = target.Center + new Vector2(sideX, -175f + waveY);
+
+                maxSpeed = isPhase2 ? 14f : 11f;
+                if (CurrentState == QueenAttackState.SpinningWheel)
+                    maxSpeed *= 0.7f;
+                lerpFactor = 0.09f;
+            }
+
             Vector2 toTarget = targetPos - NPC.Center;
             float distance = toTarget.Length();
 
-            float maxSpeed = (CurrentState == QueenAttackState.SpinningWheel) ? 4.5f : 8.5f;
-            float inertia = (CurrentState == QueenAttackState.SpinningWheel) ? 30f : 24f;
+            if (distance > 24f)
+            {
+                Vector2 desiredVel = Vector2.Normalize(toTarget) * MathF.Min(distance * 0.1f, maxSpeed);
+                NPC.velocity = Vector2.Lerp(NPC.velocity, desiredVel, lerpFactor);
+            }
+            else
+            {
+                NPC.velocity *= 0.90f;
+            }
 
-            if (distance > 20f)
-                NPC.velocity = (NPC.velocity * (inertia - 1f) + toTarget * (maxSpeed / distance)) / inertia;
-
-            NPC.rotation = NPC.velocity.X * 0.015f;
+            NPC.rotation = MathHelper.Clamp(NPC.velocity.X * 0.022f, -0.22f, 0.22f);
             NPC.spriteDirection = target.Center.X >= NPC.Center.X ? 1 : -1;
         }
 
@@ -248,20 +313,20 @@ namespace QueensWrath.Content.NPCs
         {
             if (CurrentState == QueenAttackState.SpinningWheel)
             {
-                float spinProgress = Math.Clamp(StateTimer / SpinDurationTicks, 0f, 1f);
-                spinAngleOffset += MathHelper.Lerp(0.38f, 0.035f, MathF.Pow(spinProgress, 2.2f));
+                float spinProgress = Math.Clamp(StateTimer / CurrentSpinDuration, 0f, 1f);
+                spinAngleOffset += MathHelper.Lerp(0.45f, 0.04f, MathF.Pow(spinProgress, 2.2f));
 
                 float tickInterval = MathHelper.TwoPi / HaloPieceCount;
                 if (MathF.Abs(spinAngleOffset - lastTickAngle) >= tickInterval)
                 {
                     lastTickAngle = spinAngleOffset;
                     if (!Main.dedServ)
-                        SoundEngine.PlaySound(SoundID.MenuTick with { Volume = 0.5f, Pitch = MathHelper.Lerp(0.2f, -0.2f, spinProgress) }, NPC.Center);
+                        SoundEngine.PlaySound(SoundID.MenuTick with { Volume = 0.55f, Pitch = MathHelper.Lerp(0.25f, -0.15f, spinProgress) }, NPC.Center);
                 }
             }
             else
             {
-                haloOrbitTimer += 0.025f;
+                haloOrbitTimer += isPhase2 ? 0.036f : 0.025f;
             }
         }
 
@@ -269,7 +334,7 @@ namespace QueensWrath.Content.NPCs
             ? QueenAttackDurationTicks
             : DefaultAttackDurationTicks;
 
-        // State machine
+        // Attack state machine
         private void UpdateAttackStateMachine(Player target)
         {
             StateTimer++;
@@ -285,16 +350,16 @@ namespace QueensWrath.Content.NPCs
                     if (!Main.dedServ && Main.rand.NextBool(2))
                     {
                         Vector2 p = GetHaloPiecePositionRaw(Main.rand.NextFloat(MathHelper.TwoPi));
-                        Dust.NewDustPerfect(p, DustID.SilverCoin, Main.rand.NextVector2Circular(1.5f, 1.5f), 100, Color.White, 1.1f).noGravity = true;
+                        Dust.NewDustPerfect(p, isPhase2 ? DustID.Enchanted_Pink : DustID.SilverCoin, Main.rand.NextVector2Circular(1.8f, 1.8f), 100, Color.White, 1.2f).noGravity = true;
                     }
 
-                    if (StateTimer >= SpinDurationTicks)
+                    if (StateTimer >= CurrentSpinDuration)
                     {
                         CurrentState = QueenAttackState.PieceAscending;
                         StateTimer = 0f;
                         NPC.netUpdate = true;
                         if (!Main.dedServ)
-                            SoundEngine.PlaySound(SoundID.Item29 with { Volume = 0.9f, Pitch = 0.15f }, NPC.Center);
+                            SoundEngine.PlaySound(SoundID.Item29 with { Volume = 0.95f, Pitch = 0.2f }, NPC.Center);
                     }
                     break;
 
@@ -302,17 +367,17 @@ namespace QueensWrath.Content.NPCs
                     if (!Main.dedServ)
                     {
                         Vector2 overheadPos = GetActivePieceWorldPosition();
-                        Dust.NewDustPerfect(overheadPos + Main.rand.NextVector2Circular(18f, 18f), DustID.Enchanted_Pink, new Vector2(0f, -1.8f), 120, Color.White, 1.25f).noGravity = true;
+                        Dust.NewDustPerfect(overheadPos + Main.rand.NextVector2Circular(18f, 18f), DustID.Enchanted_Pink, new Vector2(0f, -2f), 120, Color.White, 1.3f).noGravity = true;
                     }
 
-                    if (StateTimer >= AscendDurationTicks)
+                    if (StateTimer >= CurrentAscendDuration)
                     {
                         CurrentState = QueenAttackState.PieceAttacking;
                         StateTimer = 0f;
                         AttackTimer = 0;
                         NPC.netUpdate = true;
                         if (!Main.dedServ)
-                            SoundEngine.PlaySound(SoundID.Item105 with { Volume = 0.85f, Pitch = 0.2f }, NPC.Center);
+                            SoundEngine.PlaySound(SoundID.Item105 with { Volume = 0.9f, Pitch = 0.25f }, NPC.Center);
                     }
                     break;
 
@@ -328,7 +393,7 @@ namespace QueensWrath.Content.NPCs
                     {
                         CurrentState = QueenAttackState.Idle;
                         StateTimer = 0f;
-                        attackCooldownTimer = AttackCooldownTicks;
+                        attackCooldownTimer = isPhase2 ? AttackCooldownP2Ticks : AttackCooldownP1Ticks;
                         NPC.netUpdate = true;
                     }
                     break;
@@ -345,6 +410,7 @@ namespace QueensWrath.Content.NPCs
             StateTimer = 0f;
             spinAngleOffset = 0f;
             lastTickAngle = 0f;
+            comboRemaining = isPhase2 ? 1 : 0; // 2-piece combo chains in Phase 2
 
             if (Main.netMode != NetmodeID.MultiplayerClient)
             {
@@ -362,22 +428,56 @@ namespace QueensWrath.Content.NPCs
             }
 
             if (!Main.dedServ)
-                SoundEngine.PlaySound(SoundID.Item4 with { Volume = 0.8f, Pitch = -0.1f }, NPC.Center);
+                SoundEngine.PlaySound(SoundID.Item4 with { Volume = 0.85f, Pitch = -0.1f }, NPC.Center);
         }
 
-        // End attack
+        // End attack (chains combo in Phase 2)
         public void EndPieceAttack()
         {
             knightStep = 0;
             knightStepTimer = 0;
+            knightDashCount = 0;
             queenAsteriskPieces = null;
             queenBeamHitCooldown = 0;
+            bishopTelegraphDuration = 0;
+            bishopSecondWaveFired = false;
+            rookSide = 0;
+            rookSecondWaveStarted = false;
+            rookSecondWaveTimer = 0;
 
             if (CurrentState == QueenAttackState.PieceAttacking)
             {
-                CurrentState = QueenAttackState.PieceReturning;
-                StateTimer = 0f;
-                NPC.netUpdate = true;
+                if (comboRemaining > 0)
+                {
+                    comboRemaining--;
+                    if (Main.netMode != NetmodeID.MultiplayerClient)
+                    {
+                        ChessPieceType previous = SelectedPiece;
+                        for (int attempt = 0; attempt < 6; attempt++)
+                        {
+                            int idx = Main.rand.Next(HaloPieceCount);
+                            if (HaloPieceSlots[idx] != previous)
+                            {
+                                SelectedHaloIndex = idx;
+                                SelectedPiece = HaloPieceSlots[idx];
+                                break;
+                            }
+                        }
+                        NPC.netUpdate = true;
+                    }
+
+                    CurrentState = QueenAttackState.PieceAscending;
+                    StateTimer = 0f;
+                    AttackTimer = 0;
+                    if (!Main.dedServ)
+                        SoundEngine.PlaySound(SoundID.Item29 with { Volume = 0.95f, Pitch = 0.4f }, NPC.Center);
+                }
+                else
+                {
+                    CurrentState = QueenAttackState.PieceReturning;
+                    StateTimer = 0f;
+                    NPC.netUpdate = true;
+                }
             }
         }
 
@@ -393,91 +493,89 @@ namespace QueensWrath.Content.NPCs
             }
         }
 
-        // Bishop attack
+        // 1. Bishop: tracking diagonal cross + 0.2s audio cue + ultra-fast strike
         public virtual void ExecuteBishopAttack(Player target)
         {
-            
-            if (AttackTimer == 15) {
+            const int audioWarningOffset = 12;
 
-                int projectileType = ModContent.ProjectileType<QueenBishop>();
-                float distance = 1200f;
-                float speed = 25f;
-                float knockback = 10f;
-
-                // bottom right
-                Vector2 position = new Vector2(target.Center.X + distance, target.Center.Y + distance);
-				Vector2 heading = new Vector2((-1 * speed), (-1 * speed));
-				Projectile.NewProjectile(
-                    NPC.GetSource_FromAI(), 
-                    position, 
-                    heading, 
-                    projectileType, 
-                    (int)(NPC.damage * 0.5f), 
-                    knockback,
-                    Main.myPlayer
-                );
-
-                // bottom left
-                position = new Vector2(target.Center.X - distance, target.Center.Y + distance);
-				heading = new Vector2(speed, (-1 * speed));
-				Projectile.NewProjectile(
-                    NPC.GetSource_FromAI(), 
-                    position, 
-                    heading, 
-                    projectileType, 
-                    (int)(NPC.damage * 0.5f), 
-                    knockback,
-                    Main.myPlayer
-                );
-
-                // top right
-                position = new Vector2(target.Center.X + distance, target.Center.Y - distance);
-				heading = new Vector2((-1 * speed), speed);
-				Projectile.NewProjectile(
-                    NPC.GetSource_FromAI(), 
-                    position, 
-                    heading, 
-                    projectileType, 
-                    (int)(NPC.damage * 0.5f), 
-                    knockback,
-                    Main.myPlayer
-                );
-
-                // top left
-                position = new Vector2(target.Center.X - distance, target.Center.Y - distance);
-				heading = new Vector2(speed, speed);
-				Projectile.NewProjectile(
-                    NPC.GetSource_FromAI(), 
-                    position, 
-                    heading, 
-                    projectileType, 
-                    (int)(NPC.damage * 0.5f), 
-                    knockback,
-                    Main.myPlayer
-                );
-
+            if (AttackTimer == 1)
+            {
+                bishopTelegraphDuration = isPhase2 ? Main.rand.Next(50, 85) : Main.rand.Next(65, 120);
+                bishopAimPos = target.Center;
+                bishopSecondWaveFired = false;
             }
-        
 
-            if (AttackTimer >= 150)
+            if (AttackTimer < bishopTelegraphDuration - audioWarningOffset)
+            {
+                bishopAimPos = target.Center;
+            }
+            else if (AttackTimer == bishopTelegraphDuration - audioWarningOffset && !Main.dedServ)
+            {
+                SoundEngine.PlaySound(SoundID.Item29 with { Volume = 1.0f, Pitch = 0.7f }, target.Center);
+                SoundEngine.PlaySound(SoundID.MaxMana with { Volume = 0.85f, Pitch = 0.45f }, target.Center);
+            }
+
+            if (AttackTimer == bishopTelegraphDuration)
+            {
+                FireBishopWave(bishopAimPos, isCardinal: false, speed: isPhase2 ? 66f : 58f);
+            }
+
+            // Phase 2: quick follow-up cardinal (+) wave
+            if (isPhase2 && !bishopSecondWaveFired && AttackTimer == bishopTelegraphDuration + 26)
+            {
+                bishopSecondWaveFired = true;
+                FireBishopWave(target.Center, isCardinal: true, speed: 64f);
+            }
+
+            if (AttackTimer >= bishopTelegraphDuration + (isPhase2 ? 60 : 40))
                 EndPieceAttack();
         }
 
-        // Knight attack
+        private void FireBishopWave(Vector2 center, bool isCardinal, float speed)
+        {
+            if (Main.netMode != NetmodeID.MultiplayerClient)
+            {
+                int projType = ModContent.ProjectileType<QueenBishop>();
+                int dmg = (int)(NPC.damage * 0.48f);
+                const float dist = 1200f;
+
+                Vector2[] dirs = isCardinal
+                    ? new[] { new Vector2(1, 0), new Vector2(-1, 0), new Vector2(0, 1), new Vector2(0, -1) }
+                    : new[] { new Vector2(1, 1), new Vector2(-1, 1), new Vector2(1, -1), new Vector2(-1, -1) };
+
+                foreach (Vector2 d in dirs)
+                {
+                    Vector2 spawnPos = center - d * dist;
+                    Vector2 vel = Vector2.Normalize(d) * speed;
+                    Projectile.NewProjectile(NPC.GetSource_FromAI(), spawnPos, vel, projType, dmg, 8f, Main.myPlayer);
+                }
+            }
+
+            if (!Main.dedServ)
+            {
+                SoundEngine.PlaySound(SoundID.Item28 with { Volume = 0.9f, Pitch = 0.15f }, center);
+                Vector2 activePos = GetActivePieceWorldPosition();
+                for (int i = 0; i < 16; i++)
+                {
+                    float angle = i * MathHelper.PiOver4;
+                    Dust.NewDustPerfect(activePos, DustID.Enchanted_Pink, angle.ToRotationVector2() * 6f, 100, Color.White, 1.35f).noGravity = true;
+                }
+            }
+        }
+
+        // 2. Knight: bold L-telegraph with player at 90-degree corner + blazing dashes
         public virtual void ExecuteKnightAttack(Player target)
         {
-            const float stepSize = 260f;
-            const int telegraphTicks = 20;
-            const int leg1Ticks = 28;
-            const int leg2Ticks = 20;
-            const int recoveryTicks = 12;
-            const float leg1Speed = 24f;
-            const float leg2Speed = 24f;
+            const float stepSize = 270f;
+            int telegraphTicks = isPhase2 ? 38 : 54;
+            int maxDashes = isPhase2 ? 3 : 2;
+            float dashSpeed = isPhase2 ? 54f : 46f;
 
             if (AttackTimer == 1)
             {
                 knightStep = 0;
                 knightStepTimer = 0;
+                knightDashCount = 0;
             }
 
             switch (knightStep)
@@ -485,20 +583,38 @@ namespace QueensWrath.Content.NPCs
                 case 0:
                     if (knightStepTimer == 0)
                     {
-                        knightAnchorPos = target.Center;
-                        knightEndPos = knightAnchorPos;
-
+                        knightCornerPos = target.Center;
                         Vector2 chosenOffset = KnightOffsets[Main.rand.Next(KnightOffsets.Length)];
-                        Vector2 startPos = knightAnchorPos + chosenOffset * stepSize;
-
                         bool xIsLongLeg = MathF.Abs(chosenOffset.X) > MathF.Abs(chosenOffset.Y);
-                        knightCornerPos = xIsLongLeg
-                            ? new Vector2(knightAnchorPos.X, startPos.Y)
-                            : new Vector2(startPos.X, knightAnchorPos.Y);
+
+                        Vector2 startPos = xIsLongLeg
+                            ? knightCornerPos + new Vector2(chosenOffset.X * stepSize, 0f)
+                            : knightCornerPos + new Vector2(0f, chosenOffset.Y * stepSize);
+
+                        knightEndPos = xIsLongLeg
+                            ? knightCornerPos + new Vector2(0f, -chosenOffset.Y * stepSize)
+                            : knightCornerPos + new Vector2(-chosenOffset.X * stepSize, 0f);
 
                         NPC.Center = startPos;
                         NPC.velocity = Vector2.Zero;
                         NPC.netUpdate = true;
+
+                        if (!Main.dedServ)
+                        {
+                            SoundEngine.PlaySound(SoundID.Item8 with { Volume = 0.9f, Pitch = 0.15f }, startPos);
+                            for (int i = 0; i < 20; i++)
+                                Dust.NewDustPerfect(startPos, DustID.SilverCoin, Main.rand.NextVector2Circular(6.5f, 6.5f), 100, Color.White, 1.4f).noGravity = true;
+                        }
+                    }
+
+                    if (!Main.dedServ)
+                    {
+                        for (int k = 0; k < 3; k++)
+                        {
+                            float t = Main.rand.NextFloat();
+                            Dust.NewDustPerfect(Vector2.Lerp(NPC.Center, knightCornerPos, t) + Main.rand.NextVector2Circular(8f, 8f), DustID.SilverCoin, Vector2.Zero, 100, Color.White, 1.5f).noGravity = true;
+                            Dust.NewDustPerfect(Vector2.Lerp(knightCornerPos, knightEndPos, t) + Main.rand.NextVector2Circular(8f, 8f), DustID.Enchanted_Pink, Vector2.Zero, 100, Color.White, 1.5f).noGravity = true;
+                        }
                     }
 
                     knightStepTimer++;
@@ -510,76 +626,163 @@ namespace QueensWrath.Content.NPCs
                     break;
 
                 case 1:
+                    if (knightStepTimer == 0 && !Main.dedServ)
+                        SoundEngine.PlaySound(SoundID.DD2_MonkStaffSwing with { Volume = 0.95f, Pitch = 0.1f }, NPC.Center);
+
+                    if (!Main.dedServ)
+                        Dust.NewDustPerfect(NPC.Center + Main.rand.NextVector2Circular(16f, 22f), DustID.SilverCoin, -NPC.velocity * 0.15f, 100, Color.White, 1.4f).noGravity = true;
+
+                    if (Vector2.Distance(NPC.Center, knightCornerPos) <= dashSpeed || ++knightStepTimer >= 18)
                     {
-                        Vector2 toCorner = knightCornerPos - NPC.Center;
-                        if (toCorner.Length() <= leg1Speed)
-                        {
-                            NPC.Center = knightCornerPos;
-                            NPC.velocity = Vector2.Zero;
-                            knightStep = 2;
-                            knightStepTimer = 0;
-                            break;
-                        }
-
-                        NPC.velocity = NPC.Center.DirectionTo(knightCornerPos) * leg1Speed;
-
-                        knightStepTimer++;
-                        if (knightStepTimer >= leg1Ticks)
-                        {
-                            knightStep = 2;
-                            knightStepTimer = 0;
-                        }
+                        NPC.Center = knightCornerPos;
+                        NPC.velocity = Vector2.Zero;
+                        knightStep = 2;
+                        knightStepTimer = 0;
+                    }
+                    else
+                    {
+                        NPC.velocity = NPC.Center.DirectionTo(knightCornerPos) * dashSpeed;
                     }
                     break;
 
                 case 2:
+                    if (knightStepTimer == 0 && !Main.dedServ)
+                        SoundEngine.PlaySound(SoundID.DD2_MonkStaffSwing with { Volume = 0.95f, Pitch = 0.25f }, NPC.Center);
+
+                    if (!Main.dedServ)
+                        Dust.NewDustPerfect(NPC.Center + Main.rand.NextVector2Circular(16f, 22f), DustID.Enchanted_Pink, -NPC.velocity * 0.15f, 100, Color.White, 1.45f).noGravity = true;
+
+                    if (Vector2.Distance(NPC.Center, knightEndPos) <= dashSpeed || ++knightStepTimer >= 14)
                     {
-                        Vector2 toEnd = knightEndPos - NPC.Center;
-                        if (toEnd.Length() <= leg2Speed)
-                        {
-                            NPC.Center = knightEndPos;
-                            NPC.velocity = Vector2.Zero;
-                            knightStep = 3;
-                            knightStepTimer = 0;
-                            break;
-                        }
-
-                        NPC.velocity = NPC.Center.DirectionTo(knightEndPos) * leg2Speed;
-
-                        knightStepTimer++;
-                        if (knightStepTimer >= leg2Ticks)
-                        {
-                            knightStep = 3;
-                            knightStepTimer = 0;
-                        }
+                        NPC.Center = knightEndPos;
+                        NPC.velocity = Vector2.Zero;
+                        knightStep = 3;
+                        knightStepTimer = 0;
+                    }
+                    else
+                    {
+                        NPC.velocity = NPC.Center.DirectionTo(knightEndPos) * dashSpeed;
                     }
                     break;
 
                 case 3:
-                    NPC.velocity *= 0.82f;
-                    knightStepTimer++;
-
-                    if (knightStepTimer >= recoveryTicks)
+                    if (knightStepTimer == 0 && !Main.dedServ)
                     {
-                        knightStep = 0;
-                        knightStepTimer = 0;
+                        SoundEngine.PlaySound(SoundID.Item71 with { Volume = 0.85f, Pitch = 0.05f }, NPC.Center);
+                        for (int i = 0; i < 14; i++)
+                            Dust.NewDustPerfect(NPC.Center, DustID.Smoke, Main.rand.NextVector2Circular(5f, 5f), 100, Color.White, 1.3f).noGravity = true;
+                    }
 
-                        if (AttackTimer >= 110)
+                    NPC.velocity *= 0.82f;
+                    if (++knightStepTimer >= 10)
+                    {
+                        knightDashCount++;
+                        if (knightDashCount >= maxDashes)
+                        {
                             EndPieceAttack();
+                        }
+                        else
+                        {
+                            knightStep = 0;
+                            knightStepTimer = 0;
+                        }
                     }
                     break;
             }
-
-            if (AttackTimer >= 150)
-                EndPieceAttack();
         }
 
-        // Queen attack
+        // 3. Rook: half-screen lane telegraphs + wall of fast QueenRooks
+        public virtual void ExecuteRookAttack(Player target)
+        {
+            int telegraphTicks = isPhase2 ? 40 : 55;
+
+            if (AttackTimer == 1)
+            {
+                rookSide = Main.rand.Next(8);
+                rookAnchorPos = target.Center;
+                rookSecondWaveStarted = false;
+                rookSecondWaveTimer = 0;
+            }
+
+            if (AttackTimer == telegraphTicks)
+            {
+                FireRookWall(rookSide, rookAnchorPos, isPhase2 ? 36f : 30f);
+
+                if (isPhase2)
+                {
+                    rookSecondWaveStarted = true;
+                    rookSecondWaveTimer = 0;
+                    rookSide = (rookSide + 4) % 8; // Perpendicular half-screen cut
+                    rookAnchorPos = target.Center;
+                }
+            }
+
+            if (rookSecondWaveStarted)
+            {
+                rookSecondWaveTimer++;
+                if (rookSecondWaveTimer == telegraphTicks)
+                {
+                    FireRookWall(rookSide, rookAnchorPos, 36f);
+                }
+                else if (rookSecondWaveTimer >= telegraphTicks + 65)
+                {
+                    EndPieceAttack();
+                }
+            }
+            else if (!isPhase2 && AttackTimer >= telegraphTicks + 80)
+            {
+                EndPieceAttack();
+            }
+        }
+
+        private void FireRookWall(int side, Vector2 anchor, float speed)
+        {
+            if (Main.netMode != NetmodeID.MultiplayerClient)
+            {
+                int projType = ModContent.ProjectileType<QueenRook>();
+                int dmg = (int)(NPC.damage * 0.48f);
+
+                for (int i = 0; i < 8; i++)
+                {
+                    GetRookLane(side, anchor, i, out Vector2 start, out Vector2 end);
+                    Vector2 vel = Vector2.Normalize(end - start) * speed;
+                    Projectile.NewProjectile(NPC.GetSource_FromAI(), start, vel, projType, dmg, 10f, Main.myPlayer);
+                }
+            }
+
+            if (!Main.dedServ)
+            {
+                SoundEngine.PlaySound(SoundID.Item14 with { Volume = 0.95f, Pitch = -0.25f }, anchor);
+                Vector2 activePos = GetActivePieceWorldPosition();
+                for (int i = 0; i < 20; i++)
+                    Dust.NewDustPerfect(activePos, DustID.IceTorch, Main.rand.NextVector2Circular(7f, 7f), 100, Color.White, 1.5f).noGravity = true;
+            }
+        }
+
+        private static void GetRookLane(int side, Vector2 anchor, int index, out Vector2 start, out Vector2 end)
+        {
+            const float dist = 1200f;
+            float offset = index * 150f;
+            switch (side)
+            {
+                case 0: start = new Vector2(anchor.X + dist, anchor.Y + offset); end = new Vector2(anchor.X - dist, anchor.Y + offset); break;
+                case 1: start = new Vector2(anchor.X - dist, anchor.Y + offset); end = new Vector2(anchor.X + dist, anchor.Y + offset); break;
+                case 2: start = new Vector2(anchor.X + dist, anchor.Y - offset); end = new Vector2(anchor.X - dist, anchor.Y - offset); break;
+                case 3: start = new Vector2(anchor.X - dist, anchor.Y - offset); end = new Vector2(anchor.X + dist, anchor.Y - offset); break;
+                case 4: start = new Vector2(anchor.X + offset, anchor.Y - dist); end = new Vector2(anchor.X + offset, anchor.Y + dist); break;
+                case 5: start = new Vector2(anchor.X + offset, anchor.Y + dist); end = new Vector2(anchor.X + offset, anchor.Y - dist); break;
+                case 6: start = new Vector2(anchor.X - offset, anchor.Y - dist); end = new Vector2(anchor.X - offset, anchor.Y + dist); break;
+                default: start = new Vector2(anchor.X - offset, anchor.Y + dist); end = new Vector2(anchor.X - offset, anchor.Y - dist); break;
+            }
+        }
+
+        // 4. Queen: 8-ray asterisk with telegraph grace period + Phase 2 rotation
         public virtual void ExecuteQueenAttack(Player target)
         {
             const float laneLength = 1250f;
-            const float cycleSpeed = 0.095f;
             const float trailHitboxWidth = 26f;
+            int telegraphTicks = isPhase2 ? 35 : 45;
+            float cycleSpeed = isPhase2 ? 0.115f : 0.095f;
 
             if (queenBeamHitCooldown > 0)
                 queenBeamHitCooldown--;
@@ -592,15 +795,13 @@ namespace QueensWrath.Content.NPCs
                 for (int i = 0; i < 8; i++)
                 {
                     float angle = i * MathHelper.PiOver4;
-                    bool isDiagonal = (i % 2) == 1;
                     Vector2 dir = new Vector2(MathF.Cos(angle), MathF.Sin(angle));
-
                     Vector2[] trail = new Vector2[AsteriskTrailLength];
                     trail[0] = queenAttackCenter;
 
                     queenAsteriskPieces[i] = new AsteriskPiece
                     {
-                        IsBishop = isDiagonal,
+                        IsBishop = (i % 2) == 1,
                         Direction = dir,
                         Length = laneLength,
                         CurrentPos = queenAttackCenter,
@@ -609,23 +810,35 @@ namespace QueensWrath.Content.NPCs
                         TrailCount = 1
                     };
                 }
+
+                if (!Main.dedServ)
+                {
+                    SoundEngine.PlaySound(SoundID.Item122 with { Volume = 0.9f, Pitch = 0.1f }, queenAttackCenter);
+                    for (int i = 0; i < 24; i++)
+                    {
+                        float angle = i * (MathHelper.TwoPi / 24f);
+                        Dust.NewDustPerfect(queenAttackCenter, DustID.Enchanted_Pink, angle.ToRotationVector2() * 7f, 100, Color.White, 1.4f).noGravity = true;
+                    }
+                }
             }
 
-            if (queenAsteriskPieces != null)
+            if (AttackTimer == telegraphTicks - 12 && !Main.dedServ)
+                SoundEngine.PlaySound(SoundID.Item29 with { Volume = 0.95f, Pitch = 0.6f }, queenAttackCenter);
+
+            if (AttackTimer > telegraphTicks && queenAsteriskPieces != null)
             {
-                float pingPong = 0.5f - 0.5f * MathF.Cos(AttackTimer * cycleSpeed * MathF.PI);
+                int activeTime = AttackTimer - telegraphTicks;
+                float pingPong = 0.5f - 0.5f * MathF.Cos(activeTime * cycleSpeed * MathF.PI);
+                float rotDelta = isPhase2 ? 0.0065f : 0f;
 
                 for (int i = 0; i < queenAsteriskPieces.Length; i++)
                 {
                     AsteriskPiece piece = queenAsteriskPieces[i];
+                    if (rotDelta != 0f)
+                        piece.Direction = piece.Direction.RotatedBy(rotDelta);
+
                     piece.EndPos = queenAttackCenter + piece.Direction * piece.Length;
                     piece.CurrentPos = Vector2.Lerp(queenAttackCenter, piece.EndPos, pingPong);
-
-                    if (piece.Trail == null)
-                    {
-                        piece.Trail = new Vector2[AsteriskTrailLength];
-                        piece.TrailCount = 0;
-                    }
 
                     int nextCount = Math.Min(piece.TrailCount + 1, AsteriskTrailLength);
                     for (int t = nextCount - 1; t > 0; t--)
@@ -633,261 +846,66 @@ namespace QueensWrath.Content.NPCs
 
                     piece.Trail[0] = piece.CurrentPos;
                     piece.TrailCount = nextCount;
-
                     queenAsteriskPieces[i] = piece;
+
+                    if (!Main.dedServ && Main.rand.NextBool(3))
+                        Dust.NewDustPerfect(piece.CurrentPos, piece.IsBishop ? DustID.Enchanted_Pink : DustID.IceTorch, Main.rand.NextVector2Circular(1.5f, 1.5f), 100, Color.White, 1.1f).noGravity = true;
 
                     for (int t = 0; t < piece.TrailCount - 1; t++)
                     {
                         float progress = 1f - (float)t / (piece.TrailCount - 1);
-                        float segmentStrength = MathHelper.Lerp(0.35f, 1f, progress);
-                        float scaledWidth = MathHelper.Lerp(trailHitboxWidth * 0.45f, trailHitboxWidth, progress);
-
-                        CheckQueenBeamCollision(target, piece.Trail[t], piece.Trail[t + 1], scaledWidth, segmentStrength);
+                        CheckQueenBeamCollision(target, piece.Trail[t], piece.Trail[t + 1],
+                            MathHelper.Lerp(trailHitboxWidth * 0.45f, trailHitboxWidth, progress),
+                            MathHelper.Lerp(0.35f, 1f, progress));
                         if (queenBeamHitCooldown > 0)
                             break;
                     }
                 }
             }
 
-            if (AttackTimer >= QueenAttackDurationTicks)
+            int maxQueenTicks = isPhase2 ? 320 : 420;
+            if (AttackTimer >= maxQueenTicks)
                 EndPieceAttack();
         }
 
         private void CheckQueenBeamCollision(Player target, Vector2 beamStart, Vector2 beamEnd, float beamWidth, float damageScale = 1f)
         {
-            if (queenBeamHitCooldown > 0 || target.dead || !target.active)
-                return;
-
-            // Skip tiny/degenerate segments
-            if (Vector2.DistanceSquared(beamStart, beamEnd) < 1f)
+            if (queenBeamHitCooldown > 0 || target.dead || !target.active || Vector2.DistanceSquared(beamStart, beamEnd) < 1f)
                 return;
 
             float collisionPoint = 0f;
-            bool hit = Collision.CheckAABBvLineCollision(
-                target.Hitbox.TopLeft(),
-                target.Hitbox.Size(),
-                beamStart,
-                beamEnd,
-                beamWidth,
-                ref collisionPoint
-            );
-
-            if (!hit)
+            if (!Collision.CheckAABBvLineCollision(target.Hitbox.TopLeft(), target.Hitbox.Size(), beamStart, beamEnd, beamWidth, ref collisionPoint))
                 return;
 
             if (Main.netMode != NetmodeID.MultiplayerClient)
             {
-                int hitDirection = target.Center.X >= beamStart.X ? 1 : -1;
-                int baseDamage = NPC.damage / 2;
-                int finalDamage = Math.Max(1, (int)(baseDamage * damageScale));
-
-                target.Hurt(
-                    PlayerDeathReason.ByNPC(NPC.whoAmI),
-                    finalDamage,
-                    hitDirection,
-                    pvp: false,
-                    quiet: false
-                );
+                int finalDamage = Math.Max(1, (int)((NPC.damage * 0.48f) * damageScale));
+                target.Hurt(PlayerDeathReason.ByNPC(NPC.whoAmI), finalDamage, target.Center.X >= beamStart.X ? 1 : -1);
             }
 
             queenBeamHitCooldown = 14;
         }
 
-        // Rook attack
-        public virtual void ExecuteRookAttack(Player target)
-        {
-
-            if (AttackTimer == 15) {
-
-                int projectileType = ModContent.ProjectileType<QueenRook>();
-
-                Random rnd = new Random();
-                int whichSide = rnd.Next(8); // number from 0 - 7
-                int numberOfRooks = 8;
-
-                float distance = 1200f;
-                float speed = 20f;
-                float knockback = 10f;
-
-                Vector2 position;
-                Vector2 heading;
-
-                switch(whichSide) 
-                {
-                    case 0: // bottom; right to left
-                        heading = new Vector2((-1 * speed), 0f);
-
-                        for (int i = 0; i < numberOfRooks; i++) {
-                            position = new Vector2(target.Center.X + distance, target.Center.Y + (i * 150f));
-                            Projectile.NewProjectile(
-                                NPC.GetSource_FromAI(), 
-                                position, 
-                                heading, 
-                                projectileType, 
-                                (int)(NPC.damage * 0.5f), 
-                                knockback, 
-                                Main.myPlayer
-                            );
-                        }
-
-                        break;
-                    
-                    case 1: // bottom; left to right
-                        heading = new Vector2(speed, 0f);
-
-                        for (int i = 0; i < numberOfRooks; i++) {
-                            position = new Vector2(target.Center.X - distance, target.Center.Y + (i * 150f));
-                            Projectile.NewProjectile(
-                                NPC.GetSource_FromAI(), 
-                                position, 
-                                heading, 
-                                projectileType, 
-                                (int)(NPC.damage * 0.5f), 
-                                knockback, 
-                                Main.myPlayer
-                            );
-                        }
-
-                        break;
-
-                    case 2: // top; right to left
-                        heading = new Vector2((-1 * speed), 0f);
-
-                        for (int i = 0; i < numberOfRooks; i++) {
-                            position = new Vector2(target.Center.X + distance, target.Center.Y - (i * 150f));
-                            Projectile.NewProjectile(
-                                NPC.GetSource_FromAI(), 
-                                position, 
-                                heading, 
-                                projectileType, 
-                                (int)(NPC.damage * 0.5f), 
-                                knockback, 
-                                Main.myPlayer
-                            );
-                        }
-
-                        break;
-
-                    case 3: // top; left to right
-                        heading = new Vector2(speed, 0f);
-
-                        for (int i = 0; i < numberOfRooks; i++) {
-                            position = new Vector2(target.Center.X - distance, target.Center.Y - (i * 150f));
-                            Projectile.NewProjectile(
-                                NPC.GetSource_FromAI(), 
-                                position, 
-                                heading, 
-                                projectileType, 
-                                (int)(NPC.damage * 0.5f), 
-                                knockback, 
-                                Main.myPlayer
-                            );
-                        }
-
-                        break;
-
-                    case 4: // right; top to bottom
-                        heading = new Vector2(0f, speed);
-
-                        for (int i = 0; i < numberOfRooks; i++) {
-                            position = new Vector2(target.Center.X + (i * 150f), target.Center.Y - distance);
-                            Projectile.NewProjectile(
-                                NPC.GetSource_FromAI(), 
-                                position, 
-                                heading, 
-                                projectileType, 
-                                (int)(NPC.damage * 0.5f), 
-                                knockback, 
-                                Main.myPlayer
-                            );
-                        }
-
-                        break;
-
-                    case 5: // right; bottom to top
-                        heading = new Vector2(0f, (-1 * speed));
-
-                        for (int i = 0; i < numberOfRooks; i++) {
-                            position = new Vector2(target.Center.X + (i * 150f), target.Center.Y + distance);
-                            Projectile.NewProjectile(
-                                NPC.GetSource_FromAI(), 
-                                position, 
-                                heading, 
-                                projectileType, 
-                                (int)(NPC.damage * 0.5f), 
-                                knockback, 
-                                Main.myPlayer
-                            );
-                        }
-
-                        break;
-
-                    case 6: // left; top to bottom
-                        heading = new Vector2(0f, speed);
-
-                        for (int i = 0; i < numberOfRooks; i++) {
-                            position = new Vector2(target.Center.X - (i * 150f), target.Center.Y - distance);
-                            Projectile.NewProjectile(
-                                NPC.GetSource_FromAI(), 
-                                position, 
-                                heading, 
-                                projectileType, 
-                                (int)(NPC.damage * 0.5f), 
-                                knockback, 
-                                Main.myPlayer
-                            );
-                        }
-                        
-                        break;
-
-                    case 7: // left; bottom to top
-                        heading = new Vector2(0f, (-1 * speed));
-
-                        for (int i = 0; i < numberOfRooks; i++) {
-                            position = new Vector2(target.Center.X - (i * 150f), target.Center.Y + distance);
-                            Projectile.NewProjectile(
-                                NPC.GetSource_FromAI(), 
-                                position, 
-                                heading, 
-                                projectileType, 
-                                (int)(NPC.damage * 0.5f), 
-                                knockback, 
-                                Main.myPlayer
-                            );
-                        }
-
-                        break;
-                }
-            }
-
-            if (AttackTimer >= 150)
-                EndPieceAttack();
-        }
-
-        // Halo piece position
+        // Halo piece world positions
         private Vector2 GetHaloPiecePosition(int slotIndex)
         {
             float angle = (haloOrbitTimer + spinAngleOffset) + slotIndex * (MathHelper.TwoPi / HaloPieceCount);
             return GetHaloPiecePositionRaw(angle);
         }
 
-        // Ellipse calculation
         private Vector2 GetHaloPiecePositionRaw(float angle)
         {
             float breath = MathF.Sin(animTimer * 1.5f);
             float rx = RadiusX + breath * 8f;
             float ry = RadiusY + breath * 3f;
-
             float cos = MathF.Cos(TiltAngle);
             float sin = MathF.Sin(TiltAngle);
-
             float rawX = MathF.Cos(angle) * rx;
             float rawY = MathF.Sin(angle) * ry;
 
             return NPC.Center + new Vector2(0f, 10f) + new Vector2(rawX * cos - rawY * sin, rawX * sin + rawY * cos);
         }
 
-        // Active piece position
         public Vector2 GetActivePieceWorldPosition()
         {
             Vector2 haloSlot = GetHaloPiecePosition(SelectedHaloIndex);
@@ -895,14 +913,13 @@ namespace QueensWrath.Content.NPCs
 
             return CurrentState switch
             {
-                QueenAttackState.PieceAscending => Vector2.Lerp(haloSlot, overhead, MathHelper.SmoothStep(0f, 1f, Math.Clamp(StateTimer / AscendDurationTicks, 0f, 1f))),
+                QueenAttackState.PieceAscending => Vector2.Lerp(haloSlot, overhead, MathHelper.SmoothStep(0f, 1f, Math.Clamp(StateTimer / CurrentAscendDuration, 0f, 1f))),
                 QueenAttackState.PieceAttacking => overhead + new Vector2(0f, MathF.Sin(animTimer * 2f) * 6f),
                 QueenAttackState.PieceReturning => Vector2.Lerp(overhead, haloSlot, MathHelper.SmoothStep(0f, 1f, Math.Clamp(StateTimer / ReturnDurationTicks, 0f, 1f))),
                 _ => haloSlot
             };
         }
 
-        // Texture getter
         private static Texture2D GetPieceTexture(ChessPieceType type) => type switch
         {
             ChessPieceType.Bishop => texBishop?.Value,
@@ -922,25 +939,24 @@ namespace QueensWrath.Content.NPCs
             SpriteEffects effects = isFacingRight ? SpriteEffects.None : SpriteEffects.FlipHorizontally;
             Vector2 origin = new Vector2(tex.Width * 0.5f, tex.Height * 0.5f);
 
-            // Floating motion
             float floatX = MathF.Sin(animTimer * 1.4f) * 6f;
             float floatY = MathF.Cos(animTimer * 2.8f) * 9f;
             Vector2 drawCenter = NPC.Center - screenPos + new Vector2(floatX, floatY);
 
-            // Squash and stretch
             float breathe = MathF.Sin(animTimer * 2.2f);
             float baseScale = NPC.scale * (208f / tex.Height);
             Vector2 scaleVec = new Vector2(1f - breathe * 0.035f, 1f + breathe * 0.035f) * baseScale;
 
-            // Tilt and sway
             float tilt = MathHelper.Clamp(NPC.velocity.X * 0.02f, -0.15f, 0.15f);
             float sway = MathF.Sin(animTimer * 1.8f) * 0.03f;
             float rot = NPC.rotation + tilt + (isFacingRight ? sway : -sway);
 
-            // Back halo pieces
             DrawChessHalo(spriteBatch, screenPos, drawColor, isFront: false);
 
-            // Shadow trail
+            if (CurrentState == QueenAttackState.PieceAttacking)
+                DrawAttackTelegraphs(spriteBatch, screenPos);
+
+            // Motion afterimages
             if (NPC.velocity.LengthSquared() > 0.8f)
             {
                 for (int i = NPC.oldPos.Length - 1; i > 0; i--)
@@ -948,36 +964,114 @@ namespace QueensWrath.Content.NPCs
                     if (NPC.oldPos[i] == Vector2.Zero) continue;
                     float factor = (float)(NPC.oldPos.Length - i) / NPC.oldPos.Length;
                     Vector2 oldPos = NPC.oldPos[i] + new Vector2(NPC.width * 0.5f, NPC.height * 0.5f) - screenPos + new Vector2(floatX, floatY);
-
-                    Color shadowColor = (drawColor * 0.4f) * (factor * 0.35f);
+                    Color shadowColor = (isPhase2 ? new Color(255, 140, 220) : drawColor * 0.45f) * (factor * 0.35f);
                     shadowColor.A = (byte)(180 * factor * 0.35f);
                     spriteBatch.Draw(tex, oldPos, null, shadowColor, rot, origin, scaleVec, effects, 0f);
                 }
             }
 
-            // Queen sprite
             spriteBatch.Draw(tex, drawCenter, null, drawColor, rot, origin, scaleVec, effects, 0f);
-
-            // Front halo pieces
             DrawChessHalo(spriteBatch, screenPos, drawColor, isFront: true);
+            DrawElevatedActivePiece(spriteBatch, screenPos);
 
-            // Elevated piece
-            DrawElevatedActivePiece(spriteBatch, screenPos, drawColor);
-
-            // Queen asterisk beams & pieces
             if (CurrentState == QueenAttackState.PieceAttacking && SelectedPiece == ChessPieceType.Queen)
                 DrawQueenAsteriskAttack(spriteBatch, screenPos, drawColor);
 
             return false;
         }
 
+        // Attack telegraph beams
+        private void DrawAttackTelegraphs(SpriteBatch spriteBatch, Vector2 screenPos)
+        {
+            Texture2D beamTex = glowTexture?.Value;
+            if (beamTex == null) return;
+
+            int rookTelegraphTicks = isPhase2 ? 40 : 55;
+            int queenTelegraphTicks = isPhase2 ? 35 : 45;
+
+            bool hasTelegraph =
+                (SelectedPiece == ChessPieceType.Knight && knightStep == 0) ||
+                (SelectedPiece == ChessPieceType.Bishop && AttackTimer <= bishopTelegraphDuration) ||
+                (SelectedPiece == ChessPieceType.Rook && (AttackTimer <= rookTelegraphTicks || (rookSecondWaveStarted && rookSecondWaveTimer <= rookTelegraphTicks))) ||
+                (SelectedPiece == ChessPieceType.Queen && AttackTimer <= queenTelegraphTicks && queenAsteriskPieces != null);
+
+            if (!hasTelegraph) return;
+
+            spriteBatch.End();
+            spriteBatch.Begin(SpriteSortMode.Deferred, BlendState.Additive, SamplerState.LinearClamp, DepthStencilState.None, RasterizerState.CullCounterClockwise, null, Main.GameViewMatrix.TransformationMatrix);
+
+            float pulse = 0.7f + 0.3f * MathF.Sin(animTimer * 8f);
+
+            switch (SelectedPiece)
+            {
+                case ChessPieceType.Knight:
+                    {
+                        DrawTelegraphBeam(spriteBatch, beamTex, screenPos, NPC.Center, knightCornerPos, new Color(220, 235, 255) * (0.75f * pulse), 1.9f);
+                        DrawTelegraphBeam(spriteBatch, beamTex, screenPos, knightCornerPos, knightEndPos, new Color(255, 160, 240) * (0.75f * pulse), 1.9f);
+                        Vector2 cornerOrigin = new Vector2(beamTex.Width * 0.5f, beamTex.Height * 0.5f);
+                        spriteBatch.Draw(beamTex, knightCornerPos - screenPos, null, Color.White * 0.75f, animTimer, cornerOrigin, 1.6f * pulse, SpriteEffects.None, 0f);
+                    }
+                    break;
+
+                case ChessPieceType.Bishop:
+                    {
+                        const float dist = 1200f;
+                        bool locked = AttackTimer >= bishopTelegraphDuration - 12;
+                        Color bishopColor = (locked ? new Color(255, 120, 180) : new Color(210, 225, 255)) * (0.65f * pulse);
+                        float width = locked ? 1.5f : 1.0f;
+
+                        DrawTelegraphBeam(spriteBatch, beamTex, screenPos, bishopAimPos + new Vector2( dist,  dist), bishopAimPos, bishopColor, width);
+                        DrawTelegraphBeam(spriteBatch, beamTex, screenPos, bishopAimPos + new Vector2(-dist,  dist), bishopAimPos, bishopColor, width);
+                        DrawTelegraphBeam(spriteBatch, beamTex, screenPos, bishopAimPos + new Vector2( dist, -dist), bishopAimPos, bishopColor, width);
+                        DrawTelegraphBeam(spriteBatch, beamTex, screenPos, bishopAimPos + new Vector2(-dist, -dist), bishopAimPos, bishopColor, width);
+                    }
+                    break;
+
+                case ChessPieceType.Rook:
+                    {
+                        Color rookColor = new Color(140, 220, 255) * (0.65f * pulse);
+                        for (int i = 0; i < 8; i++)
+                        {
+                            GetRookLane(rookSide, rookAnchorPos, i, out Vector2 start, out Vector2 end);
+                            DrawTelegraphBeam(spriteBatch, beamTex, screenPos, start, end, rookColor, 1.4f);
+                        }
+                    }
+                    break;
+
+                case ChessPieceType.Queen:
+                    {
+                        for (int i = 0; i < queenAsteriskPieces.Length; i++)
+                        {
+                            AsteriskPiece p = queenAsteriskPieces[i];
+                            Color c = (p.IsBishop ? new Color(220, 120, 255) : new Color(110, 220, 255)) * (0.55f * pulse);
+                            DrawTelegraphBeam(spriteBatch, beamTex, screenPos, queenAttackCenter, p.EndPos, c, 0.95f);
+                        }
+                    }
+                    break;
+            }
+
+            spriteBatch.End();
+            spriteBatch.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend, SamplerState.LinearClamp, DepthStencilState.None, RasterizerState.CullCounterClockwise, null, Main.GameViewMatrix.TransformationMatrix);
+        }
+
+        private static void DrawTelegraphBeam(SpriteBatch spriteBatch, Texture2D tex, Vector2 screenPos, Vector2 worldStart, Vector2 worldEnd, Color color, float thickness)
+        {
+            Vector2 p1 = worldStart - screenPos;
+            Vector2 p2 = worldEnd - screenPos;
+            Vector2 diff = p2 - p1;
+            float len = diff.Length();
+            if (len <= 1f) return;
+
+            Vector2 origin = new Vector2(0f, tex.Height * 0.5f);
+            spriteBatch.Draw(tex, p1, null, color, diff.ToRotation(), origin, new Vector2(len / tex.Width, thickness), SpriteEffects.None, 0f);
+        }
+
+        // Queen asterisk beams & pieces
         private void DrawQueenAsteriskAttack(SpriteBatch spriteBatch, Vector2 screenPos, Color drawColor)
         {
-            if (queenAsteriskPieces == null)
-                return;
+            if (queenAsteriskPieces == null) return;
 
             Texture2D trailTex = glowTexture?.Value;
-
             if (trailTex != null)
             {
                 spriteBatch.End();
@@ -988,12 +1082,9 @@ namespace QueensWrath.Content.NPCs
                 for (int i = 0; i < queenAsteriskPieces.Length; i++)
                 {
                     AsteriskPiece piece = queenAsteriskPieces[i];
-                    if (piece.Trail == null || piece.TrailCount <= 1)
-                        continue;
+                    if (piece.Trail == null || piece.TrailCount <= 1) continue;
 
-                    Color baseTint = piece.IsBishop
-                        ? new Color(220, 120, 255)
-                        : new Color(110, 220, 255);
+                    Color baseTint = piece.IsBishop ? new Color(220, 120, 255) : new Color(110, 220, 255);
 
                     for (int t = 0; t < piece.TrailCount - 1; t++)
                     {
@@ -1002,18 +1093,12 @@ namespace QueensWrath.Content.NPCs
                         Vector2 p2 = piece.Trail[t + 1] - screenPos;
                         Vector2 seg = p2 - p1;
                         float segLen = seg.Length();
+                        if (segLen <= 0.5f) continue;
 
-                        if (segLen <= 0.5f)
-                            continue;
-
-                        float angle = seg.ToRotation();
-                        Vector2 dir = seg / segLen;
-                        Vector2 drawStart = p1 - dir * 8f; // Slight overlap into the previous segment
+                        Vector2 drawStart = p1 - (seg / segLen) * 8f;
                         float scaleX = (segLen + 16f) / trailTex.Width;
                         float scaleY = MathHelper.Lerp(0.28f, 0.85f, progress);
-                        Color segColor = baseTint * (progress * 0.85f);
-
-                        spriteBatch.Draw(trailTex, drawStart, null, segColor, angle, origin, new Vector2(scaleX, scaleY), SpriteEffects.None, 0f);
+                        spriteBatch.Draw(trailTex, drawStart, null, baseTint * (progress * 0.85f), seg.ToRotation(), origin, new Vector2(scaleX, scaleY), SpriteEffects.None, 0f);
                     }
                 }
 
@@ -1024,17 +1109,12 @@ namespace QueensWrath.Content.NPCs
             for (int i = 0; i < queenAsteriskPieces.Length; i++)
             {
                 AsteriskPiece piece = queenAsteriskPieces[i];
-                ChessPieceType pieceType = piece.IsBishop ? ChessPieceType.Bishop : ChessPieceType.Rook;
-                Texture2D pieceTex = GetPieceTexture(pieceType);
-                if (pieceTex == null)
-                    continue;
+                Texture2D pieceTex = GetPieceTexture(piece.IsBishop ? ChessPieceType.Bishop : ChessPieceType.Rook);
+                if (pieceTex == null) continue;
 
                 Vector2 drawPos = piece.CurrentPos - screenPos;
                 Vector2 pieceOrigin = new Vector2(pieceTex.Width * 0.5f, pieceTex.Height * 0.5f);
-                float scale = HaloPieceHeight / pieceTex.Height;
-                float rot = MathF.Sin(animTimer * 2f + i) * 0.08f;
-
-                spriteBatch.Draw(pieceTex, drawPos, null, drawColor, rot, pieceOrigin, scale, SpriteEffects.None, 0f);
+                spriteBatch.Draw(pieceTex, drawPos, null, drawColor, MathF.Sin(animTimer * 2f + i) * 0.08f, pieceOrigin, HaloPieceHeight / pieceTex.Height, SpriteEffects.None, 0f);
             }
         }
 
@@ -1067,8 +1147,8 @@ namespace QueensWrath.Content.NPCs
 
                 if (glowTex != null)
                 {
-                    Color haloGlow = new Color(220, 230, 255, 0) * (0.35f + 0.15f * depthSin);
-                    spriteBatch.Draw(glowTex, drawPos, null, haloGlow, 0f, glowOrigin, 0.45f * depthScale, SpriteEffects.None, 0f);
+                    Color baseGlow = isPhase2 ? new Color(255, 130, 220, 0) : new Color(220, 230, 255, 0);
+                    spriteBatch.Draw(glowTex, drawPos, null, baseGlow * (0.35f + 0.15f * depthSin), 0f, glowOrigin, 0.45f * depthScale, SpriteEffects.None, 0f);
                 }
 
                 Color pieceColor = drawColor * MathHelper.Lerp(0.70f, 1f, (depthSin + 1f) * 0.5f);
@@ -1077,7 +1157,7 @@ namespace QueensWrath.Content.NPCs
         }
 
         // Elevated piece drawing
-        private void DrawElevatedActivePiece(SpriteBatch spriteBatch, Vector2 screenPos, Color drawColor)
+        private void DrawElevatedActivePiece(SpriteBatch spriteBatch, Vector2 screenPos)
         {
             if (CurrentState != QueenAttackState.PieceAscending &&
                 CurrentState != QueenAttackState.PieceAttacking &&
@@ -1095,7 +1175,7 @@ namespace QueensWrath.Content.NPCs
 
             float currentScale = CurrentState switch
             {
-                QueenAttackState.PieceAscending => MathHelper.Lerp(normalScale, maxScale, MathHelper.SmoothStep(0f, 1f, Math.Clamp(StateTimer / AscendDurationTicks, 0f, 1f))),
+                QueenAttackState.PieceAscending => MathHelper.Lerp(normalScale, maxScale, MathHelper.SmoothStep(0f, 1f, Math.Clamp(StateTimer / CurrentAscendDuration, 0f, 1f))),
                 QueenAttackState.PieceAttacking => maxScale * (1f + MathF.Sin(animTimer * 3f) * 0.05f),
                 QueenAttackState.PieceReturning => MathHelper.Lerp(maxScale, normalScale, MathHelper.SmoothStep(0f, 1f, Math.Clamp(StateTimer / ReturnDurationTicks, 0f, 1f))),
                 _ => normalScale
@@ -1105,7 +1185,8 @@ namespace QueensWrath.Content.NPCs
             if (glowTex != null)
             {
                 Vector2 glowOrigin = new Vector2(glowTex.Width * 0.5f, glowTex.Height * 0.5f);
-                Color auraColor = new Color(255, 255, 255, 0) * (0.65f + (0.5f + 0.5f * MathF.Sin(animTimer * 4f)) * 0.25f);
+                Color auraBase = isPhase2 ? new Color(255, 130, 220, 0) : new Color(255, 255, 255, 0);
+                Color auraColor = auraBase * (0.65f + (0.5f + 0.5f * MathF.Sin(animTimer * 4f)) * 0.25f);
                 spriteBatch.Draw(glowTex, drawPos, null, auraColor, animTimer * 0.5f, glowOrigin, currentScale * 2.2f, SpriteEffects.None, 0f);
             }
 

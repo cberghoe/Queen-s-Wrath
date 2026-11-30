@@ -1,6 +1,5 @@
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
-using System;
 using Terraria;
 using Terraria.Audio;
 using Terraria.GameContent;
@@ -11,50 +10,72 @@ namespace QueensWrath.Content.Projectiles
 {
 	public class QueenRook : ModProjectile
 	{
+		public override void SetStaticDefaults()
+		{
+			ProjectileID.Sets.TrailCacheLength[Type] = 6;
+			ProjectileID.Sets.TrailingMode[Type] = 0;
+		}
 
-		public override void SetDefaults() {
+		public override void SetDefaults()
+		{
 			Projectile.width = 38;
-			Projectile.height = 67; 
-            Projectile.scale = 2f; 
+			Projectile.height = 67;
+			Projectile.scale = 2f;
 			Projectile.hostile = true;
 			Projectile.friendly = false;
-			Projectile.penetrate = 5; 
-			Projectile.timeLeft = 360; 
-			Projectile.alpha = 0; 
-			Projectile.light = 0.1f; 
-			Projectile.ignoreWater = true; 
-			Projectile.tileCollide = false; 
+			Projectile.penetrate = 5;
+			Projectile.timeLeft = 360;
+			Projectile.alpha = 0;
+			Projectile.light = 0.35f;
+			Projectile.ignoreWater = true;
+			Projectile.tileCollide = false;
 		}
 
-        public override void AI() {
-            Projectile.rotation = 0f; // set rotation of every projectile to be upright
-        }
+		public override void AI()
+		{
+			Projectile.rotation = 0f;
 
-		public override void OnKill(int timeLeft) {
-			Collision.HitTiles(Projectile.position + Projectile.velocity, Projectile.velocity, Projectile.width, Projectile.height);
-			SoundEngine.PlaySound(SoundID.Item10, Projectile.position);
+			if (!Main.dedServ && Main.rand.NextBool(2))
+			{
+				Dust d = Dust.NewDustPerfect(
+					Projectile.Center + Main.rand.NextVector2Circular(16f, 16f),
+					DustID.IceTorch,
+					-Projectile.velocity * 0.12f,
+					100,
+					Color.White,
+					1.35f
+				);
+				d.noGravity = true;
+			}
 		}
 
-		// Center sprite within hitbox
+		public override void OnKill(int timeLeft)
+		{
+			if (!Main.dedServ)
+			{
+				Collision.HitTiles(Projectile.position + Projectile.velocity, Projectile.velocity, Projectile.width, Projectile.height);
+				SoundEngine.PlaySound(SoundID.Item10, Projectile.position);
+			}
+		}
+
 		public override bool PreDraw(ref Color lightColor)
 		{
-    		Texture2D texture = TextureAssets.Projectile[Type].Value;
-    		Vector2 origin = texture.Size() / 2f;
-    		Vector2 drawPos = Projectile.Center - Main.screenPosition;
+			Texture2D texture = TextureAssets.Projectile[Type].Value;
+			Vector2 origin = texture.Size() / 2f;
 
-    		Main.EntitySpriteDraw(
-       			texture,
-        		drawPos,
-        		null,
-        		Projectile.GetAlpha(lightColor),
-        		Projectile.rotation,
-        		origin,
-        		Projectile.scale,
-        		SpriteEffects.None,
-        		0
-    		);
+			// Afterimage trail
+			for (int i = Projectile.oldPos.Length - 1; i > 0; i--)
+			{
+				if (Projectile.oldPos[i] == Vector2.Zero) continue;
+				float factor = (float)(Projectile.oldPos.Length - i) / Projectile.oldPos.Length;
+				Vector2 oldDrawPos = Projectile.oldPos[i] + Projectile.Size * 0.5f - Main.screenPosition;
+				Color trailColor = new Color(110, 220, 255, 0) * (factor * 0.45f);
+				Main.EntitySpriteDraw(texture, oldDrawPos, null, trailColor, Projectile.rotation, origin, Projectile.scale * MathHelper.Lerp(0.75f, 1f, factor), SpriteEffects.None, 0);
+			}
 
-    		return false; // Skip vanilla drawing
+			Vector2 drawPos = Projectile.Center - Main.screenPosition;
+			Main.EntitySpriteDraw(texture, drawPos, null, Projectile.GetAlpha(lightColor), Projectile.rotation, origin, Projectile.scale, SpriteEffects.None, 0);
+			return false;
 		}
 	}
 }
