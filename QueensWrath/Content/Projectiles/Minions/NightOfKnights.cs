@@ -51,6 +51,9 @@ namespace QueensWrath.Content.Projectiles.Minions
             Projectile.DamageType = DamageClass.Summon;
             Projectile.minionSlots = 1f;
             Projectile.penetrate = -1;
+
+            Projectile.usesLocalNPCImmunity = true;
+            Projectile.localNPCHitCooldown = -1;
         }
 
         public override bool MinionContactDamage() => true;
@@ -78,6 +81,8 @@ namespace QueensWrath.Content.Projectiles.Minions
 
             if (State == 0) {
                 if (Timer == 1) {
+                    Projectile.ResetLocalNPCHitImmunity();
+                    
                     // 1. Pick random Knight jump coordinates
                     DirX = Main.rand.NextBool() ? 1f : -1f;
                     DirY = Main.rand.NextBool() ? 1f : -1f;
