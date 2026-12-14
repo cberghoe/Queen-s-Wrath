@@ -169,9 +169,9 @@ namespace QueensWrath.Content.NPCs
         {
             NPC.width = 110;
             NPC.height = 208;
-            NPC.damage = 200;
+            NPC.damage = 130;
             NPC.defense = 50;
-            NPC.lifeMax = 250000;
+            NPC.lifeMax = 150000;
             NPC.value = 1000000f;
             NPC.knockBackResist = 0f;
             NPC.boss = true;
@@ -217,8 +217,8 @@ namespace QueensWrath.Content.NPCs
 
             // Increased defense while selecting/ascending piece
             NPC.defense = (CurrentState == QueenAttackState.SpinningWheel || CurrentState == QueenAttackState.PieceAscending)
-                ? 90
-                : (isPhase2 ? 60 : 50);
+                ? 65
+                : (isPhase2 ? 55 : 50);
 
             UpdateMovement(target);
             UpdateHaloOrbit();
@@ -526,7 +526,7 @@ namespace QueensWrath.Content.NPCs
 
             if (AttackTimer == 1)
             {
-                bishopTelegraphDuration = isPhase2 ? Main.rand.Next(50, 85) : Main.rand.Next(65, 120);
+                bishopTelegraphDuration = isPhase2 ? Main.rand.Next(55, 71) : Main.rand.Next(75, 96);
                 bishopAimPos = target.Center;
                 bishopSecondWaveFired = false;
             }
@@ -545,14 +545,14 @@ namespace QueensWrath.Content.NPCs
 
             if (AttackTimer == bishopTelegraphDuration)
             {
-                FireBishopWave(bishopAimPos, isCardinal: false, speed: isPhase2 ? 66f : 58f);
+                FireBishopWave(bishopAimPos, isCardinal: false, speed: isPhase2 ? 58f : 50f);
             }
 
             // Phase 2: quick follow-up cardinal (+) wave
-            if (isPhase2 && !bishopSecondWaveFired && AttackTimer == bishopTelegraphDuration + 26)
+            if (isPhase2 && !bishopSecondWaveFired && AttackTimer == bishopTelegraphDuration + 28)
             {
                 bishopSecondWaveFired = true;
-                FireBishopWave(target.Center, isCardinal: true, speed: 64f);
+                FireBishopWave(target.Center, isCardinal: true, speed: 56f);
             }
 
             if (AttackTimer >= bishopTelegraphDuration + (isPhase2 ? 60 : 40))
@@ -597,10 +597,10 @@ namespace QueensWrath.Content.NPCs
         // 2. Knight: bold L-telegraph with player at 90-degree corner + blazing dashes
         public virtual void ExecuteKnightAttack(Player target)
         {
-            const float stepSize = 270f;
-            int telegraphTicks = isPhase2 ? 38 : 54;
+            const float stepSize = 250f;
+            int telegraphTicks = isPhase2 ? 38 : 50;
             int maxDashes = isPhase2 ? 3 : 2;
-            float dashSpeed = isPhase2 ? 54f : 46f;
+            float dashSpeed = isPhase2 ? 44f : 38f;
 
             if (AttackTimer == 1)
             {
@@ -741,7 +741,7 @@ namespace QueensWrath.Content.NPCs
         // 3. Rook: half-screen lane telegraphs + wall of fast QueenRooks
         public virtual void ExecuteRookAttack(Player target)
         {
-            int telegraphTicks = isPhase2 ? 40 : 55;
+            int telegraphTicks = isPhase2 ? 42 : 55;
 
             if (AttackTimer == 1)
             {
@@ -753,7 +753,7 @@ namespace QueensWrath.Content.NPCs
 
             if (AttackTimer == telegraphTicks)
             {
-                FireRookWall(rookSide, rookAnchorPos, isPhase2 ? 36f : 30f);
+                FireRookWall(rookSide, rookAnchorPos, isPhase2 ? 30f : 26f);
 
                 if (isPhase2)
                 {
@@ -769,7 +769,7 @@ namespace QueensWrath.Content.NPCs
                 rookSecondWaveTimer++;
                 if (rookSecondWaveTimer == telegraphTicks)
                 {
-                    FireRookWall(rookSide, rookAnchorPos, 36f);
+                    FireRookWall(rookSide, rookAnchorPos, 30f);
                 }
                 else if (rookSecondWaveTimer >= telegraphTicks + 65)
                 {
@@ -833,8 +833,8 @@ namespace QueensWrath.Content.NPCs
         {
             const float laneLength = 1250f;
             const float trailHitboxWidth = 26f;
-            int telegraphTicks = isPhase2 ? 35 : 45;
-            float cycleSpeed = isPhase2 ? 0.115f : 0.095f;
+            int telegraphTicks = isPhase2 ? 38 : 48;
+            float cycleSpeed = isPhase2 ? 0.105f : 0.09f;
 
             if (queenBeamHitCooldown > 0)
                 queenBeamHitCooldown--;
@@ -917,8 +917,8 @@ namespace QueensWrath.Content.NPCs
                     {
                         float progress = 1f - (float)t / (piece.TrailCount - 1);
                         CheckQueenBeamCollision(target, piece.Trail[t], piece.Trail[t + 1],
-                            MathHelper.Lerp(trailHitboxWidth * 0.45f, trailHitboxWidth, progress),
-                            MathHelper.Lerp(0.35f, 1f, progress));
+                            MathHelper.Lerp(trailHitboxWidth * 0.55f, trailHitboxWidth, progress),
+                            MathHelper.Lerp(0.85f, 1f, progress));
                         if (queenBeamHitCooldown > 0)
                             break;
                     }
@@ -1057,8 +1057,8 @@ namespace QueensWrath.Content.NPCs
             Texture2D beamTex = glowTexture?.Value;
             if (beamTex == null) return;
 
-            int rookTelegraphTicks = isPhase2 ? 40 : 55;
-            int queenTelegraphTicks = isPhase2 ? 35 : 45;
+            int rookTelegraphTicks = isPhase2 ? 42 : 55;
+            int queenTelegraphTicks = isPhase2 ? 38 : 48;
 
             bool hasTelegraph =
                 (SelectedPiece == ChessPieceType.Knight && knightStep == 0) ||

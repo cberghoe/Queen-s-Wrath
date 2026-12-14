@@ -7,8 +7,10 @@ using Terraria.Audio;
 using Terraria.DataStructures;
 using Terraria.GameContent;
 using Terraria.GameContent.ItemDropRules;
+using Terraria.Graphics.CameraModifiers;
 using Terraria.ID;
 using Terraria.ModLoader;
+using QueensWrath.Content.Effects;
 using QueensWrath.Content.Items;
 using QueensWrath.Content.Projectiles;
 using System.IO;
@@ -165,11 +167,20 @@ namespace QueensWrath.Content.NPCs
 			if (!Main.dedServ)
 			{
 				SoundEngine.PlaySound(SoundID.Roar with { Volume = 0.9f }, NPC.Center);
+				Main.instance.CameraModifiers.Add(new PunchCameraModifier(NPC.Center, Main.rand.NextVector2CircularEdge(1f, 1f), 14f, 6f, 25, 2500f));
+				QueenParticleSystem.SpawnRing(NPC.Center, Color.White, 16f, 320f, 30, 7f);
+				QueenParticleSystem.SpawnRing(NPC.Center, new Color(210, 220, 255), 10f, 210f, 22, 4.5f);
+				QueenParticleSystem.SpawnFlare(NPC.Center, Color.White, 2.4f, 28, 0.08f);
 				for (int i = 0; i < 50; i++)
 				{
 					Dust dust = Dust.NewDustDirect(NPC.position, NPC.width, NPC.height, DustID.Smoke, 0f, 0f, 100, Color.White, 1.8f);
 					dust.velocity = Main.rand.NextVector2Circular(7f, 7f);
 					dust.noGravity = true;
+				}
+				for (int i = 0; i < 20; i++)
+				{
+					float a = i * (MathHelper.TwoPi / 20f);
+					QueenParticleSystem.SpawnSpark(NPC.Center, a.ToRotationVector2() * Main.rand.NextFloat(7f, 14f), new Color(220, 230, 255), 1.3f, 26);
 				}
 			}
 		}
@@ -232,6 +243,13 @@ namespace QueensWrath.Content.NPCs
 					hiddenOrbitPawns |= 1 << pawnIndex;
 			}
 
+			if (!Main.dedServ)
+			{
+				Color ringCol = isPhase2 ? new Color(255, 80, 95) : new Color(220, 230, 255);
+				QueenParticleSystem.SpawnRing(NPC.Center, ringCol, 18f, 155f, 20, 4f);
+				QueenParticleSystem.SpawnFlare(NPC.Center, ringCol, 1.5f, 18);
+			}
+
 			NPC.netUpdate = true;
 		}
 
@@ -257,10 +275,18 @@ namespace QueensWrath.Content.NPCs
 			if (!Main.dedServ)
 			{
 				SoundEngine.PlaySound(SoundID.Roar with { Volume = 1.0f, Pitch = -0.3f }, NPC.Center);
+				Main.instance.CameraModifiers.Add(new PunchCameraModifier(NPC.Center, Main.rand.NextVector2CircularEdge(1f, 1f), 12f, 6f, 22, 2400f));
+				QueenParticleSystem.SpawnRing(NPC.Center, new Color(255, 50, 70), 16f, 260f, 26, 6f);
+				QueenParticleSystem.SpawnFlare(NPC.Center, new Color(255, 90, 110), 2.1f, 26, 0.08f);
 				for (int i = 0; i < 45; i++)
 				{
 					Dust d = Dust.NewDustPerfect(NPC.Center, DustID.Blood, Main.rand.NextVector2Circular(7f, 7f), 0, default, Main.rand.NextFloat(1.5f, 2.5f));
 					d.noGravity = Main.rand.NextBool();
+				}
+				for (int i = 0; i < 16; i++)
+				{
+					float a = i * (MathHelper.TwoPi / 16f);
+					QueenParticleSystem.SpawnSpark(NPC.Center, a.ToRotationVector2() * Main.rand.NextFloat(6f, 13f), new Color(255, 70, 85), 1.25f, 24);
 				}
 			}
 		}
@@ -353,6 +379,8 @@ namespace QueensWrath.Content.NPCs
 					if (!Main.dedServ)
 					{
 						SoundEngine.PlaySound(SoundID.Item29 with { Volume = 0.85f, Pitch = 0.2f }, NPC.Center);
+						QueenParticleSystem.SpawnRing(NPC.Center + new Vector2(0f, -112f), Color.White, 12f, 180f, 22, 4.5f);
+						QueenParticleSystem.SpawnFlare(NPC.Center + new Vector2(0f, -112f), Color.White, 1.8f, 22);
 						for (int i = 0; i < 30; i++)
 							Dust.NewDustPerfect(NPC.Center + new Vector2(0f, -112f), DustID.SilverCoin, Main.rand.NextVector2Circular(6f, 3.5f), 0, Color.White, 1.4f).noGravity = true;
 					}
@@ -390,6 +418,9 @@ namespace QueensWrath.Content.NPCs
 					{
 						SoundEngine.PlaySound(SoundID.Item29 with { Volume = 1.0f, Pitch = -0.3f }, NPC.Center);
 						SoundEngine.PlaySound(SoundID.Shatter with { Volume = 0.9f }, NPC.Center);
+						Main.instance.CameraModifiers.Add(new PunchCameraModifier(NPC.Center, Main.rand.NextVector2CircularEdge(1f, 1f), 11f, 5f, 20, 2200f));
+						QueenParticleSystem.SpawnRing(NPC.Center + new Vector2(0f, -112f), new Color(255, 50, 70), 14f, 220f, 24, 5.5f);
+						QueenParticleSystem.SpawnFlare(NPC.Center + new Vector2(0f, -112f), new Color(255, 80, 95), 2.1f, 24);
 						for (int i = 0; i < 45; i++)
 							Dust.NewDustPerfect(NPC.Center + new Vector2(0f, -112f), DustID.RedTorch, Main.rand.NextVector2Circular(8f, 5f), 0, Color.Red, 1.8f).noGravity = true;
 					}
@@ -532,6 +563,7 @@ namespace QueensWrath.Content.NPCs
 						Vector2 swordPos = NPC.Center + new Vector2(NPC.spriteDirection * 24f, -20f);
 						Dust d = Dust.NewDustPerfect(swordPos + Main.rand.NextVector2Circular(16f, 16f), isPhase2 ? DustID.Blood : DustID.SilverCoin, new Vector2(0f, -1.2f), 0, default, 1.2f);
 						d.noGravity = true;
+						QueenParticleSystem.SpawnSpark(swordPos + Main.rand.NextVector2Circular(28f, 28f), Main.rand.NextVector2Circular(2f, 2f), isPhase2 ? new Color(255, 70, 85) : new Color(220, 230, 255), 0.9f, 12);
 					}
 
 					if (stateTimer >= (isPhase2 ? 34 : 45))
@@ -550,6 +582,10 @@ namespace QueensWrath.Content.NPCs
 						if (!Main.dedServ)
 						{
 							SoundEngine.PlaySound(SoundID.DD2_MonkStaffSwing with { Volume = 1.0f, Pitch = -0.1f }, NPC.Center);
+							Main.instance.CameraModifiers.Add(new PunchCameraModifier(NPC.Center, new Vector2(dirX, 0f), 7f, 5f, 14, 2000f));
+							Color dashCol = isPhase2 ? new Color(255, 60, 75) : new Color(220, 230, 255);
+							QueenParticleSystem.SpawnRing(NPC.Center, dashCol, 12f, 140f, 16, 4f);
+							QueenParticleSystem.SpawnFlare(NPC.Center, dashCol, 1.6f, 16);
 							for (int i = 0; i < 20; i++)
 								Dust.NewDustDirect(NPC.position, NPC.width, NPC.height, isPhase2 ? DustID.Blood : DustID.Smoke, -dirX * 3f, 0f, 100, Color.White, 1.5f).noGravity = true;
 						}
@@ -569,6 +605,7 @@ namespace QueensWrath.Content.NPCs
 								isPhase2 ? DustID.Blood : DustID.Smoke, -NPC.velocity * 0.12f, 100, isPhase2 ? default : Color.White, Main.rand.NextFloat(1.2f, 1.8f));
 							dust.noGravity = true;
 						}
+						QueenParticleSystem.SpawnSpark(NPC.Center + Main.rand.NextVector2Circular(14f, 22f), -NPC.velocity * 0.16f, isPhase2 ? new Color(255, 70, 85) : new Color(220, 230, 255), 1.15f, 14);
 					}
 
 					if (stateTimer >= (isPhase2 ? 26 : 24))
@@ -641,6 +678,10 @@ namespace QueensWrath.Content.NPCs
 				DrawKingBodyAura(spriteBatch, tex, origin, drawCenter, effects);
 				DrawPawnHalo(spriteBatch, screenPos, drawColor, isFront: false);
 			}
+
+			// Dash telegraph beam
+			if (currentState == BossState.DashTelegraph)
+				DrawKingDashTelegraph(spriteBatch, screenPos);
 
 			// Afterimages
 			if (currentState == BossState.DashMid)
@@ -715,16 +756,52 @@ namespace QueensWrath.Content.NPCs
 			}
 		}
 
+		// Dash telegraph beam
+		private void DrawKingDashTelegraph(SpriteBatch spriteBatch, Vector2 screenPos)
+		{
+			if (glowTexture == null || !glowTexture.IsLoaded || NPC.target < 0 || NPC.target >= Main.maxPlayers)
+				return;
+
+			Player target = Main.player[NPC.target];
+			if (!target.active) return;
+
+			Texture2D beamTex = glowTexture.Value;
+			Vector2 toPlayer = target.Center - NPC.Center;
+			float dirX = toPlayer.X >= 0 ? 1f : -1f;
+			Vector2 dashDir = Vector2.Normalize(new Vector2(dirX * (isPhase2 ? 22f : 17f), Math.Clamp(toPlayer.Y * 0.035f, -6f, 6f)));
+
+			float progress = Math.Clamp(stateTimer / (isPhase2 ? 34f : 45f), 0f, 1f);
+			float length = (isPhase2 ? 560f : 420f) * MathHelper.Lerp(0.4f, 1f, progress);
+			Color beamCol = (isPhase2 ? new Color(255, 50, 70) : new Color(220, 230, 255)) * (0.25f + 0.55f * progress);
+
+			spriteBatch.End();
+			spriteBatch.Begin(SpriteSortMode.Deferred, BlendState.Additive, SamplerState.LinearClamp, DepthStencilState.None, RasterizerState.CullCounterClockwise, null, Main.GameViewMatrix.TransformationMatrix);
+
+			Vector2 p1 = NPC.Center - screenPos;
+			Vector2 origin = new Vector2(0f, beamTex.Height * 0.5f);
+			spriteBatch.Draw(beamTex, p1, null, beamCol, dashDir.ToRotation(), origin, new Vector2(length / beamTex.Width, MathHelper.Lerp(0.6f, 1.5f, progress)), SpriteEffects.None, 0f);
+
+			spriteBatch.End();
+			spriteBatch.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend, SamplerState.LinearClamp, DepthStencilState.None, RasterizerState.CullCounterClockwise, null, Main.GameViewMatrix.TransformationMatrix);
+		}
+
 		// Dash afterimages
 		private void DrawDashAfterimages(SpriteBatch spriteBatch, Vector2 screenPos, Texture2D tex, Vector2 origin, SpriteEffects effects)
 		{
-			for (int i = 1; i < 6; i++)
+			spriteBatch.End();
+			spriteBatch.Begin(SpriteSortMode.Deferred, BlendState.Additive, SamplerState.LinearClamp, DepthStencilState.None, RasterizerState.CullCounterClockwise, null, Main.GameViewMatrix.TransformationMatrix);
+
+			for (int i = NPC.oldPos.Length - 1; i >= 1; i--)
 			{
+				if (NPC.oldPos[i] == Vector2.Zero) continue;
 				Vector2 oldCenter = NPC.oldPos[i] + new Vector2(NPC.width * 0.5f, NPC.height * 0.5f) - screenPos;
-				float alpha = (1f - (i / 6f)) * 0.35f;
-				Color trailColor = isPhase2 ? new Color(220, 40, 50, 0) * alpha : new Color(230, 235, 255, 0) * alpha;
-				spriteBatch.Draw(tex, oldCenter, null, trailColor, NPC.rotation, origin, NPC.scale, effects, 0f);
+				float factor = 1f - (i / (float)NPC.oldPos.Length);
+				Color trailColor = (isPhase2 ? new Color(255, 50, 70) : new Color(210, 225, 255)) * (factor * 0.55f);
+				spriteBatch.Draw(tex, oldCenter, null, trailColor, NPC.rotation, origin, NPC.scale * MathHelper.Lerp(0.92f, 1.04f, factor), effects, 0f);
 			}
+
+			spriteBatch.End();
+			spriteBatch.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend, SamplerState.LinearClamp, DepthStencilState.None, RasterizerState.CullCounterClockwise, null, Main.GameViewMatrix.TransformationMatrix);
 		}
 
 		// Pawn halo

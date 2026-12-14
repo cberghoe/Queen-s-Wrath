@@ -7,6 +7,7 @@ using Terraria.Audio;
 using Terraria.GameContent;
 using Terraria.ID;
 using Terraria.ModLoader;
+using QueensWrath.Content.Effects;
 using QueensWrath.Content.NPCs;
 
 namespace QueensWrath.Content.Projectiles
@@ -89,6 +90,8 @@ namespace QueensWrath.Content.Projectiles
 				dust.noGravity = true;
 
 				Lighting.AddLight(Projectile.Center, 0.7f, 0.75f, 1f);
+				if (Main.rand.NextBool(2))
+					QueenParticleSystem.SpawnSpark(Projectile.Center, -Projectile.velocity * 0.14f, new Color(215, 225, 255), 0.75f, 12);
 			}
 		}
 
@@ -133,6 +136,7 @@ namespace QueensWrath.Content.Projectiles
 			if (!Main.dedServ)
 			{
 				SoundEngine.PlaySound(SoundID.Item37 with { Volume = 0.45f, Pitch = -0.15f }, Projectile.Center);
+				QueenParticleSystem.SpawnRing(Projectile.Center, new Color(215, 225, 255), 6f, 55f, 14, 2.5f);
 
 				for (int i = 0; i < 12; i++)
 				{
