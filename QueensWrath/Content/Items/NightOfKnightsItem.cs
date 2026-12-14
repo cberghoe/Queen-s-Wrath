@@ -17,7 +17,7 @@ namespace QueensWrath.Content.Items
         }
 
         public override void SetDefaults() {
-            Item.damage = 180;             
+            Item.damage = 300;             
             Item.knockBack = 5.5f;
             Item.mana = 10;
             Item.width = 48;
